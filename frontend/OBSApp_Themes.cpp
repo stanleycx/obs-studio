@@ -860,6 +860,44 @@ static QPalette PreparePalette(const QHash<QString, OBSThemeVariable> &vars, con
 	return pal;
 }
 
+/* Mix `color` over `background` with the given opacity (0..1). */
+static QColor blendColor(const QColor &color, const QColor &background, double opacity)
+{
+	auto mix = [opacity](int fg, int bg) {
+		return static_cast<int>(fg * opacity + bg * (1.0 - opacity) + 0.5);
+	};
+	return QColor(mix(color.red(), background.red()), mix(color.green(), background.green()),
+		      mix(color.blue(), background.blue()));
+}
+
+static void addColorVar(QHash<QString, OBSThemeVariable> &vars, const char *name, const QColor &color)
+{
+	OBSThemeVariable var;
+	var.name = name;
+	var.type = OBSThemeVariable::Color;
+	var.value = color;
+	vars[var.name] = std::move(var);
+}
+
+/* Inject the user's accent colour (Settings > Appearance) and derived shades.
+ * Themes opt in by aliasing them, e.g. `--primary: var(--obsAccent);`. */
+static void injectAccentColor(QHash<QString, OBSThemeVariable> &vars)
+{
+	QColor accent(config_get_string(App()->GetUserConfig(), "Appearance", "AccentColor"));
+	if (!accent.isValid()) {
+		accent = QColor(OBS_DEFAULT_ACCENT_COLOR);
+	}
+
+	addColorVar(vars, "obsAccent", accent);
+	addColorVar(vars, "obsAccentLight", accent.lighter(120));
+	addColorVar(vars, "obsAccentLighter", accent.lighter(145));
+	addColorVar(vars, "obsAccentDark", accent.darker(125));
+	addColorVar(vars, "obsAccentDarker", accent.darker(170));
+	/* Subtle tinted backgrounds for selections, one for dark and one for light themes */
+	addColorVar(vars, "obsAccentSoftDark", blendColor(accent, QColor(0x1C, 0x1C, 0x1E), 0.28));
+	addColorVar(vars, "obsAccentSoftLight", blendColor(accent, QColor(0xFF, 0xFF, 0xFF), 0.18));
+}
+
 static double getPaddingForDensityId(int id)
 {
 	double paddingValue = 4;
@@ -922,6 +960,7 @@ bool OBSApp::SetTheme(const QString &name)
 
 	vars[fontScale.name] = std::move(fontScale);
 	vars[padding.name] = std::move(padding);
+	injectAccentColor(vars);
 
 	/* Find and add high contrast adjustment layer if available */
 	if (HighContrastEnabled()) {

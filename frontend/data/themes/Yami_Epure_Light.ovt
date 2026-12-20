@@ -1,0 +1,223 @@
+/* ------------------------------------------------------------------------- *
+ *                                                                           *
+ * Variant Theme (Style) for Yami named Épure (light).                       *
+ *                                                                           *
+ * A minimal style inspired by macOS: bright neutral surfaces, soft         *
+ * borders, generous rounding and an accent colour that users pick in        *
+ * Settings > Appearance > Accent Color (injected as --obsAccent*).          *
+ *                                                                           *
+ * See Yami_Epure.ovt for the dark counterpart. This style extends Light     *
+ * so that it inherits the dark icons made for light backgrounds.            *
+ *                                                                           *
+ * ------------------------------------------------------------------------- */
+
+@OBSThemeMeta {
+    name: 'Épure Clair';
+    id: 'com.obsproject.Yami.EpureLight';
+    extends: 'com.obsproject.Yami.Light';
+    author: 'Stan';
+    dark: 'false';
+}
+
+@OBSThemeVars {
+    /* Accent, chosen by the user in Settings > Appearance */
+    --accent: var(--obsAccent);
+    --accent_light: var(--obsAccentLight);
+    --accent_lighter: var(--obsAccentLighter);
+    --accent_dark: var(--obsAccentDark);
+    --accent_darker: var(--obsAccentDarker);
+    --accent_soft: var(--obsAccentSoftLight);
+
+    /* Greys keep the Light variant's order (grey2/3 lightest, grey8 darkest)
+     * so that the rules inherited from Light still make sense. */
+    --grey1: #8E8E93;
+    --grey2: #FFFFFF;
+    --grey3: #FFFFFF;
+    --grey4: #F5F5F7;
+    --grey5: #EFEFF2;
+    --grey6: #E8E8ED;
+    --grey7: #DCDCE1;
+    --grey8: #C7C7CC;
+
+    /* Semantic colours (macOS light) */
+    --surface: #FFFFFF;
+    --surface_alt: #F5F5F7;
+    --hairline: #D1D1D6;
+    --hairline_strong: #AEAEB2;
+
+    --bg_window: #ECECEE;
+    --bg_base: var(--surface);
+    --bg_preview: #D8D8DC;
+
+    --primary: var(--accent_lighter);
+    --primary_light: var(--accent_light);
+    --primary_lighter: var(--accent_lighter);
+    --primary_dark: var(--accent_dark);
+    --primary_darker: var(--accent_darker);
+
+    --text: #1D1D1F;
+    --text_light: #FFFFFF;
+    --text_muted: #6E6E73;
+    --text_disabled: #AEAEB2;
+    --text_inactive: var(--text);
+
+    --highlight_color: var(--accent);
+
+    /* Shapes: rounder, like macOS controls */
+    --border_radius: 7px;
+    --border_radius_small: 5px;
+    --border_radius_large: 12px;
+
+    --border_color: var(--hairline);
+
+    /* Inputs */
+    --input_bg: var(--surface);
+    --input_bg_hover: var(--surface_alt);
+    --input_bg_focus: var(--surface);
+
+    --input_border: var(--hairline);
+    --input_border_hover: var(--hairline_strong);
+    --input_border_focus: var(--accent);
+
+    /* Lists */
+    --list_item_bg_selected: var(--accent_soft);
+    --list_item_bg_hover: var(--surface_alt);
+
+    /* Buttons */
+    --button_bg: var(--surface);
+    --button_bg_hover: var(--surface_alt);
+    --button_bg_down: #E5E5EA;
+    --button_bg_disabled: var(--surface_alt);
+
+    --button_bg_red: #FF3B30;
+    --button_bg_red_hover: #FF5147;
+    --button_bg_red_down: #D70015;
+
+    --button_border: var(--hairline);
+    --button_border_hover: var(--hairline_strong);
+    --button_border_focus: var(--accent);
+
+    /* Tabs (segmented-control look) */
+    --tab_bg: #E5E5EA;
+    --tab_bg_hover: var(--surface_alt);
+    --tab_bg_down: var(--surface);
+    --tab_border: var(--hairline);
+    --tab_border_hover: var(--hairline_strong);
+    --tab_border_focus: var(--accent);
+    --tab_border_selected: var(--accent);
+
+    /* Thin, discreet scrollbars */
+    --scrollbar_size: 10px;
+    --scrollbar_bg: var(--surface_alt);
+    --scrollbar_handle: #C7C7CC;
+    --scrollbar_hover: #AEAEB2;
+    --scrollbar_down: #8E8E93;
+    --scrollbar_border: var(--surface_alt);
+
+    --separator_hover: var(--accent);
+
+    /* Qt palette */
+    --palette_window: var(--bg_window);
+    --palette_base: var(--surface);
+    --palette_light: var(--surface);
+    --palette_mid: var(--hairline);
+    --palette_dark: var(--hairline_strong);
+    --palette_highlight: var(--accent_soft);
+    --palette_highlightedText: var(--text);
+    --palette_button: var(--surface);
+    --palette_link: var(--accent_dark);
+    --palette_linkVisited: var(--accent_dark);
+}
+
+/* Apple system font where available, clean fallbacks elsewhere */
+QWidget {
+    font-family: '.AppleSystemUIFont', 'SF Pro Text', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', 'Open Sans', sans-serif;
+}
+
+/* Docks: flat titles separated by a hairline */
+QDockWidget::title {
+    background-color: var(--bg_window);
+    border-bottom: 1px solid var(--hairline);
+}
+
+QDockWidget::close-button:hover,
+QDockWidget::float-button:hover {
+    background: #E5E5EA;
+}
+
+QMenu {
+    border-radius: var(--border_radius_large);
+}
+
+QMenu::separator {
+    background-color: var(--hairline);
+}
+
+QMenu::item:selected {
+    background-color: var(--accent);
+    color: var(--text_light);
+}
+
+/* Tool buttons stay flat until hovered */
+QToolButton,
+QPushButton[toolButton="true"] {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+QToolButton:hover,
+QToolButton:focus {
+    background-color: #E5E5EA;
+    border-color: #E5E5EA;
+}
+
+QToolButton:pressed,
+QToolButton:pressed:hover {
+    background-color: var(--accent_soft);
+    border-color: var(--accent_soft);
+}
+
+/* Main control buttons: accent when active, system red while live */
+#streamButton:!hover:!pressed.state-active,
+#recordButton:!hover:!pressed.state-active,
+#pauseRecordButton:!hover:!pressed.state-active,
+#replayBufferButton:!hover:!pressed.state-active,
+#virtualCamButton:!hover:!pressed.state-active,
+#broadcastButton:!hover:!pressed.state-active {
+    background: var(--button_bg_red);
+    border-color: var(--button_bg_red);
+}
+
+#streamButton:hover:!pressed.state-active,
+#recordButton:hover:!pressed.state-active,
+#pauseRecordButton:hover:!pressed.state-active,
+#replayBufferButton:hover:!pressed.state-active,
+#virtualCamButton:hover:!pressed.state-active,
+#broadcastButton:hover:!pressed.state-active {
+    background: var(--button_bg_red_hover);
+    border-color: var(--button_bg_red_hover);
+}
+
+#streamButton:pressed.state-active,
+#recordButton:pressed.state-active,
+#pauseRecordButton:pressed.state-active,
+#replayBufferButton:pressed.state-active,
+#virtualCamButton:pressed.state-active,
+#broadcastButton:pressed.state-active {
+    background: var(--button_bg_red_down);
+}
+
+#modeSwitch:!hover:!pressed.state-active {
+    background: var(--accent_lighter);
+    border-color: var(--accent_lighter);
+}
+
+/* Live buttons keep white text on red */
+#streamButton.state-active,
+#recordButton.state-active,
+#pauseRecordButton.state-active,
+#replayBufferButton.state-active,
+#virtualCamButton.state-active,
+#broadcastButton.state-active {
+    color: var(--text_light);
+}

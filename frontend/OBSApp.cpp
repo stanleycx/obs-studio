@@ -419,6 +419,7 @@ void OBSApp::InitUserConfigDefaults()
 
 	config_set_default_int(userConfig, "Appearance", "FontScale", 10);
 	config_set_default_int(userConfig, "Appearance", "Density", 1);
+	config_set_default_string(userConfig, "Appearance", "AccentColor", OBS_DEFAULT_ACCENT_COLOR);
 }
 
 static bool do_mkdir(const char *path)

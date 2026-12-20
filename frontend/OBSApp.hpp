@@ -40,6 +40,9 @@
 #include <string>
 #include <vector>
 
+/* Default accent colour for themes that use --obsAccent (Apple system blue) */
+#define OBS_DEFAULT_ACCENT_COLOR "#0A84FF"
+
 typedef std::function<void()> VoidFunc;
 
 Q_DECLARE_METATYPE(VoidFunc)

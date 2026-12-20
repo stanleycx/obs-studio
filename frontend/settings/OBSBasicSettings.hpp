@@ -268,6 +268,10 @@ private:
 	void InitAppearancePage();
 	void enableAppearanceFontControls(bool enable);
 	void enableAppearanceDensityControls(bool enable);
+	QPointer<QComboBox> accentColor;
+	QColor customAccentColor;
+	void SetAccentColorSelection(const QColor &color);
+	void SetCustomAccentItem(const QColor &color);
 
 	bool IsCustomServer();
 
