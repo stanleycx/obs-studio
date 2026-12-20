@@ -1,0 +1,59 @@
+// Rounded corners with an optional inner border, anti-aliased.
+// Colors are linear and premultiplied.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float2 size;
+uniform float corner_radius;
+uniform float border_width;
+uniform float4 border_color;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// Signed distance (in pixels) to a rounded rectangle centered on the source.
+float rounded_box(float2 p, float2 half_size, float r)
+{
+	float2 q = abs(p) - (half_size - r);
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float4 PSRounded(VertData v_in) : TARGET
+{
+	float4 rgba = image.Sample(def_sampler, v_in.uv);
+
+	float2 half_size = size * 0.5;
+	float r = min(corner_radius, min(half_size.x, half_size.y));
+	float dist = rounded_box(v_in.uv * size - half_size, half_size, r);
+
+	float outer = saturate(0.5 - dist);
+	float inner = saturate(0.5 - (dist + border_width));
+
+	return rgba * inner + border_color * (outer - inner);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSRounded(v_in);
+	}
+}

@@ -1,0 +1,80 @@
+// Glow / bloom: extract the bright (or all) parts of the source, blur them
+// (fx_blur.effect) and draw them behind (outer glow) or on top of (bloom)
+// the source.
+// All colors are linear and premultiplied.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d glow_image;
+
+uniform float threshold;
+uniform float use_color;
+uniform float4 glow_color;
+uniform float intensity;
+uniform float bloom;
+uniform float multiplier;
+
+sampler_state linear_clamp {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSBright(VertData v_in) : TARGET
+{
+	float4 rgba = image.Sample(linear_clamp, v_in.uv);
+	float3 color = rgba.rgb / max(rgba.a, 0.0001);
+	float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+
+	float amount = 1.0;
+	if (threshold > 0.0)
+		amount = saturate((luma - threshold) / max(1.0 - threshold, 0.05));
+
+	float3 glow = lerp(color, glow_color.rgb, use_color);
+	float alpha = rgba.a * amount;
+	return float4(glow * alpha, alpha);
+}
+
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float4 src = image.Sample(linear_clamp, v_in.uv);
+	float4 glow = glow_image.Sample(linear_clamp, v_in.uv) * intensity;
+
+	// Outer glow: the halo is drawn behind the source, like a shadow.
+	// Bloom: the light is added on top of the source as well.
+	float4 result = src + glow * lerp(1.0 - src.a, 1.0, bloom);
+	result.a = saturate(result.a);
+	result.rgb *= multiplier;
+	return result;
+}
+
+technique Bright
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBright(v_in);
+	}
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}

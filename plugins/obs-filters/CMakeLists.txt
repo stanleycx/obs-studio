@@ -15,6 +15,13 @@ target_sources(
     crop-filter.c
     eq-filter.c
     expander-filter.c
+    fx-blur-filter.c
+    fx-common.c
+    fx-common.h
+    fx-drop-shadow-filter.c
+    fx-glow-filter.c
+    fx-rounded-corners-filter.c
+    fx-vignette-filter.c
     gain-filter.c
     gpu-delay.c
     hdr-tonemap-filter.c

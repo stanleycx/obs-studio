@@ -1,0 +1,50 @@
+// Drop shadow: the blurred alpha of the source (fx_blur.effect), offset and
+// tinted, drawn behind the source. Colors are linear and premultiplied.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d shadow_image;
+
+uniform float2 shadow_offset;
+uniform float4 shadow_color;
+uniform float multiplier;
+
+// The source is rendered with a transparent padding larger than the shadow
+// offset + blur radius, so clamping always samples transparent pixels.
+sampler_state linear_clamp {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDrawShadow(VertData v_in) : TARGET
+{
+	float4 src = image.Sample(linear_clamp, v_in.uv);
+	float shadow = shadow_image.Sample(linear_clamp, v_in.uv - shadow_offset).a;
+
+	float4 result = src + shadow_color * shadow * (1.0 - src.a);
+	result.rgb *= multiplier;
+	return result;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDrawShadow(v_in);
+	}
+}

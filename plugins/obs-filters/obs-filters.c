@@ -39,6 +39,11 @@ extern struct obs_source_info expander_filter;
 extern struct obs_source_info upward_compressor_filter;
 extern struct obs_source_info luma_key_filter;
 extern struct obs_source_info luma_key_filter_v2;
+extern struct obs_source_info fx_blur_filter;
+extern struct obs_source_info fx_glow_filter;
+extern struct obs_source_info fx_drop_shadow_filter;
+extern struct obs_source_info fx_vignette_filter;
+extern struct obs_source_info fx_rounded_corners_filter;
 
 bool obs_module_load(void)
 {
@@ -74,5 +79,10 @@ bool obs_module_load(void)
 	obs_register_source(&upward_compressor_filter);
 	obs_register_source(&luma_key_filter);
 	obs_register_source(&luma_key_filter_v2);
+	obs_register_source(&fx_blur_filter);
+	obs_register_source(&fx_glow_filter);
+	obs_register_source(&fx_drop_shadow_filter);
+	obs_register_source(&fx_vignette_filter);
+	obs_register_source(&fx_rounded_corners_filter);
 	return true;
 }
