@@ -5,6 +5,44 @@
 
 #include <qt-wrappers.hpp>
 
+#include <QColorDialog>
+#include <QPainter>
+#include <QPixmap>
+
+namespace {
+struct AccentPreset {
+	const char *localeKey;
+	const char *color;
+};
+
+/* Apple-style system colours */
+constexpr AccentPreset accentPresets[] = {
+	{"Basic.Settings.Appearance.General.Accent.Blue", "#0A84FF"},
+	{"Basic.Settings.Appearance.General.Accent.Purple", "#BF5AF2"},
+	{"Basic.Settings.Appearance.General.Accent.Pink", "#FF375F"},
+	{"Basic.Settings.Appearance.General.Accent.Red", "#FF453A"},
+	{"Basic.Settings.Appearance.General.Accent.Orange", "#FF9F0A"},
+	{"Basic.Settings.Appearance.General.Accent.Yellow", "#FFD60A"},
+	{"Basic.Settings.Appearance.General.Accent.Green", "#30D158"},
+	{"Basic.Settings.Appearance.General.Accent.Teal", "#40C8E0"},
+	{"Basic.Settings.Appearance.General.Accent.Graphite", "#8E8E93"},
+};
+
+QIcon accentSwatch(const QColor &color)
+{
+	QPixmap pixmap(32, 32);
+	pixmap.fill(Qt::transparent);
+
+	QPainter painter(&pixmap);
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(color);
+	painter.drawEllipse(2, 2, 28, 28);
+
+	return QIcon(pixmap);
+}
+} // namespace
+
 void OBSBasicSettings::InitAppearancePage()
 {
 	savedTheme = App()->GetTheme();
@@ -29,8 +67,79 @@ void OBSBasicSettings::InitAppearancePage()
 		[this](int value) { ui->appearanceFontScaleText->setText(QString::number(value)); });
 	ui->appearanceFontScaleText->setText(QString::number(ui->appearanceFontScale->value()));
 
+	/* Accent colour picker */
+	accentColor = new QComboBox(this);
+	accentColor->setObjectName("accentColor");
+	accentColor->setToolTip(QTStr("Basic.Settings.Appearance.General.Accent.Tooltip"));
+	for (const AccentPreset &preset : accentPresets) {
+		QColor color(preset.color);
+		accentColor->addItem(accentSwatch(color), QTStr(preset.localeKey), color);
+	}
+	/* Last item: custom colour, chosen with a colour dialog */
+	accentColor->addItem(QTStr("Basic.Settings.Appearance.General.Accent.Custom"), QColor());
+
+	QLabel *accentLabel = new QLabel(QTStr("Basic.Settings.Appearance.General.Accent"), this);
+	accentLabel->setBuddy(accentColor);
+	ui->formLayout_37->addRow(accentLabel, accentColor);
+
+	connect(accentColor, &QComboBox::activated, this, [this](int index) {
+		if (index == accentColor->count() - 1) {
+			QColor initial = customAccentColor.isValid()
+						 ? customAccentColor
+						 : QColor(config_get_string(App()->GetUserConfig(), "Appearance",
+									    "AccentColor"));
+			QColor color = QColorDialog::getColor(initial, this,
+							      QTStr("Basic.Settings.Appearance.General.Accent"));
+			if (!color.isValid()) {
+				/* Dialog cancelled: restore the previous selection */
+				loading = true;
+				SetAccentColorSelection(initial);
+				loading = false;
+				return;
+			}
+			SetCustomAccentItem(color);
+		}
+
+		if (!loading) {
+			appearanceChanged = true;
+			accentColor->setProperty("changed", QVariant(true));
+			EnableApplyButton(true);
+		}
+	});
+
 	connect(App(), &OBSApp::StyleChanged, this, &OBSBasicSettings::updateAppearanceControls);
 	updateAppearanceControls();
+}
+
+void OBSBasicSettings::SetCustomAccentItem(const QColor &color)
+{
+	const int customIdx = accentColor->count() - 1;
+	customAccentColor = color;
+	accentColor->setItemData(customIdx, color);
+	accentColor->setItemIcon(customIdx, accentSwatch(color));
+	accentColor->setItemText(customIdx, QTStr("Basic.Settings.Appearance.General.Accent.Custom") + " (" +
+						    color.name(QColor::HexRgb).toUpper() + ")");
+	accentColor->setCurrentIndex(customIdx);
+}
+
+void OBSBasicSettings::SetAccentColorSelection(const QColor &color)
+{
+	if (!accentColor) {
+		return;
+	}
+
+	for (int i = 0; i < accentColor->count() - 1; i++) {
+		if (accentColor->itemData(i).value<QColor>() == color) {
+			accentColor->setCurrentIndex(i);
+			return;
+		}
+	}
+
+	if (color.isValid()) {
+		SetCustomAccentItem(color);
+	} else {
+		accentColor->setCurrentIndex(0);
+	}
 }
 
 void OBSBasicSettings::LoadThemeList(bool reload)
@@ -110,6 +219,11 @@ void OBSBasicSettings::LoadAppearanceSettings(bool reload)
 	if (densityButton) {
 		densityButton->setChecked(true);
 	}
+	/* Keep an unsaved accent choice when only the theme or style changed */
+	if (!reload) {
+		SetAccentColorSelection(QColor(config_get_string(App()->GetUserConfig(), "Appearance", "AccentColor")));
+	}
+
 	updateAppearanceControls();
 
 	loading = false;
@@ -128,6 +242,13 @@ void OBSBasicSettings::SaveAppearanceSettings()
 
 	int densityId = ui->appearanceDensityButtonGroup->checkedId();
 	config_set_int(config, "Appearance", "Density", densityId);
+
+	if (accentColor) {
+		QColor accent = accentColor->currentData().value<QColor>();
+		if (accent.isValid()) {
+			config_set_string(config, "Appearance", "AccentColor", QT_TO_UTF8(accent.name(QColor::HexRgb)));
+		}
+	}
 
 	App()->SetTheme(currentTheme->id);
 }
