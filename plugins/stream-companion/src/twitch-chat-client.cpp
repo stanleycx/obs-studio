@@ -1,4 +1,11 @@
 #include "twitch-chat-client.hpp"
+#include "accounts.hpp"
+#include "http-util.hpp"
+#include "websocket-client.hpp"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <obs-module.h>
 
@@ -37,7 +44,7 @@ QString unescapeTagValue(const QString &value)
 }
 } // namespace
 
-TwitchChatClient::TwitchChatClient(QObject *parent) : QObject(parent)
+TwitchChatClient::TwitchChatClient(QObject *parent) : ChatPlatformClient(parent)
 {
 	/* Twitch envoie un PING toutes les ~5 min ; on en envoie un aussi pour
 	 * détecter plus vite une connexion morte. */
@@ -46,6 +53,15 @@ TwitchChatClient::TwitchChatClient(QObject *parent) : QObject(parent)
 
 	reconnectTimer.setSingleShot(true);
 	connect(&reconnectTimer, &QTimer::timeout, this, &TwitchChatClient::openSocket);
+
+	/* EventSub : si aucun message (même keepalive) n'arrive à temps, on
+	 * reconnecte. */
+	eventSubWatchdog.setSingleShot(true);
+	connect(&eventSubWatchdog, &QTimer::timeout, this, [this]() {
+		if (wantConnected && !currentUserId.isEmpty()) {
+			startEventSub(QUrl("wss://eventsub.wss.twitch.tv/ws"));
+		}
+	});
 }
 
 TwitchChatClient::~TwitchChatClient()
@@ -56,9 +72,10 @@ TwitchChatClient::~TwitchChatClient()
 	}
 }
 
-void TwitchChatClient::connectToChannel(const QString &channel, const QString &login, const QString &token)
+void TwitchChatClient::start(const QString &channel, const QString &login, const QString &token, const QString &userId,
+			     const QString &clientId)
 {
-	disconnectFromChannel();
+	stop();
 
 	currentChannel = channel.trimmed().toLower();
 	if (currentChannel.startsWith(QLatin1Char('#'))) {
@@ -76,14 +93,29 @@ void TwitchChatClient::connectToChannel(const QString &channel, const QString &l
 	}
 
 	anonymous = currentLogin.isEmpty() || currentToken.isEmpty();
+	label = QStringLiteral("#") + currentChannel;
 	wantConnected = true;
 	reconnectAttempts = 0;
 	openSocket();
+
+	/* Follows : seulement sur sa propre chaîne (Twitch exige broadcaster ou modo). */
+	currentUserId = (!anonymous && currentLogin == currentChannel) ? userId : QString();
+	currentClientId = clientId;
+	if (!currentUserId.isEmpty() && !currentClientId.isEmpty()) {
+		startEventSub(QUrl("wss://eventsub.wss.twitch.tv/ws"));
+	}
 }
 
-void TwitchChatClient::disconnectFromChannel()
+void TwitchChatClient::stop()
 {
 	wantConnected = false;
+	eventSubWatchdog.stop();
+	if (eventSub) {
+		eventSub->disconnect(this);
+		eventSub->close();
+		eventSub->deleteLater();
+		eventSub = nullptr;
+	}
 	reconnectTimer.stop();
 	pingTimer.stop();
 	if (socket) {
@@ -190,7 +222,7 @@ void TwitchChatClient::scheduleReconnect()
 
 bool TwitchChatClient::canSend() const
 {
-	return currentState == State::Connected && !anonymous;
+	return state() == State::Connected && !anonymous;
 }
 
 bool TwitchChatClient::sendMessage(const QString &text)
@@ -206,6 +238,7 @@ bool TwitchChatClient::sendMessage(const QString &text)
 		clean.truncate(500);
 	}
 	sendRaw(QStringLiteral("PRIVMSG #%1 :%2").arg(currentChannel, clean));
+	rememberSent(clean);
 	return true;
 }
 
@@ -215,15 +248,6 @@ void TwitchChatClient::sendRaw(const QString &line)
 		return;
 	}
 	socket->write(line.toUtf8() + "\r\n");
-}
-
-void TwitchChatClient::setState(State state, const QString &detail)
-{
-	if (state == currentState && detail.isEmpty()) {
-		return;
-	}
-	currentState = state;
-	emit stateChanged(state, detail);
 }
 
 QHash<QString, QString> TwitchChatClient::parseTags(const QString &raw)
@@ -321,6 +345,7 @@ void TwitchChatClient::handleLine(const QString &line)
 			return;
 		}
 		ChatMessage msg;
+		msg.platform = Platform::Twitch;
 		msg.isSystem = true;
 		msg.text = trailing;
 		emit messageReceived(msg);
@@ -329,6 +354,7 @@ void TwitchChatClient::handleLine(const QString &line)
 
 	if (command == QLatin1String("PRIVMSG")) {
 		ChatMessage msg;
+		msg.platform = Platform::Twitch;
 		msg.login = prefix.section(QLatin1Char('!'), 0, 0);
 		msg.displayName = tags.value(QStringLiteral("display-name"));
 		if (msg.displayName.isEmpty()) {
@@ -354,6 +380,7 @@ void TwitchChatClient::handleLine(const QString &line)
 		const int bits = tags.value(QStringLiteral("bits")).toInt();
 		if (bits > 0) {
 			StreamAlert alert;
+			alert.platform = Platform::Twitch;
 			alert.type = AlertType::Bits;
 			alert.user = msg.displayName;
 			alert.detail = QStringLiteral("%1 bits").arg(bits);
@@ -366,6 +393,7 @@ void TwitchChatClient::handleLine(const QString &line)
 	if (command == QLatin1String("USERNOTICE")) {
 		const QString msgId = tags.value(QStringLiteral("msg-id"));
 		StreamAlert alert;
+		alert.platform = Platform::Twitch;
 		alert.user = tags.value(QStringLiteral("display-name"));
 		alert.message = trailing;
 
@@ -402,6 +430,7 @@ void TwitchChatClient::handleLine(const QString &line)
 		}
 
 		ChatMessage sys;
+		sys.platform = Platform::Twitch;
 		sys.isSystem = true;
 		sys.text = tags.value(QStringLiteral("system-msg"));
 		if (!sys.text.isEmpty()) {
@@ -410,4 +439,83 @@ void TwitchChatClient::handleLine(const QString &line)
 
 		emit alertReceived(alert);
 	}
+}
+
+/* --- EventSub (follows) -------------------------------------------------- */
+
+void TwitchChatClient::startEventSub(const QUrl &url)
+{
+	if (!eventSub) {
+		eventSub = new WebSocketClient(this);
+		connect(eventSub, &WebSocketClient::textMessageReceived, this, &TwitchChatClient::onEventSubMessage);
+		connect(eventSub, &WebSocketClient::errorOccurred, this, [](const QString &error) {
+			blog(LOG_WARNING, "[stream-companion] EventSub Twitch : %s", error.toUtf8().constData());
+		});
+	}
+	eventSub->open(url);
+	/* Sans session_welcome sous 30 s, on retente. */
+	eventSubWatchdog.start(30 * 1000);
+}
+
+void TwitchChatClient::onEventSubMessage(const QString &text)
+{
+	const QJsonObject root = QJsonDocument::fromJson(text.toUtf8()).object();
+	const QString type = root.value("metadata").toObject().value("message_type").toString();
+	const QJsonObject payload = root.value("payload").toObject();
+
+	eventSubWatchdog.start((eventSubKeepalive + 10) * 1000);
+
+	if (type == QLatin1String("session_welcome")) {
+		const QJsonObject session = payload.value("session").toObject();
+		eventSubKeepalive = qMax(10, session.value("keepalive_timeout_seconds").toInt(30));
+		eventSubWatchdog.start((eventSubKeepalive + 10) * 1000);
+		subscribeFollows(session.value("id").toString());
+	} else if (type == QLatin1String("session_reconnect")) {
+		/* Twitch migre la session : les abonnements suivent automatiquement. */
+		const QString reconnectUrl = payload.value("session").toObject().value("reconnect_url").toString();
+		if (!reconnectUrl.isEmpty()) {
+			startEventSub(QUrl(reconnectUrl));
+		}
+	} else if (type == QLatin1String("notification")) {
+		const QString subType = payload.value("subscription").toObject().value("type").toString();
+		const QJsonObject event = payload.value("event").toObject();
+		if (subType == QLatin1String("channel.follow")) {
+			StreamAlert alert;
+			alert.platform = Platform::Twitch;
+			alert.type = AlertType::Follow;
+			alert.user = event.value("user_name").toString();
+			emit alertReceived(alert);
+		}
+	}
+}
+
+void TwitchChatClient::subscribeFollows(const QString &sessionId)
+{
+	AccountStore *store = AccountStore::instance();
+	if (!store || sessionId.isEmpty()) {
+		return;
+	}
+
+	QJsonObject condition;
+	condition["broadcaster_user_id"] = currentUserId;
+	condition["moderator_user_id"] = currentUserId;
+	QJsonObject transport;
+	transport["method"] = QStringLiteral("websocket");
+	transport["session_id"] = sessionId;
+	QJsonObject body;
+	body["type"] = QStringLiteral("channel.follow");
+	body["version"] = QStringLiteral("2");
+	body["condition"] = condition;
+	body["transport"] = transport;
+
+	const Http::Headers headers = {{"Authorization", Http::bearer(currentToken)},
+				       {"Client-Id", currentClientId.toUtf8()}};
+	Http::postJson(store->network(), QUrl("https://api.twitch.tv/helix/eventsub/subscriptions"), body, headers,
+		       this, [](int status, const QJsonObject &, const QString &error) {
+			       if (status != 202) {
+				       blog(LOG_WARNING,
+					    "[stream-companion] Abonnement follows Twitch refusé (%d) : %s", status,
+					    error.toUtf8().constData());
+			       }
+		       });
 }

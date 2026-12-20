@@ -10,7 +10,7 @@ void ChatCommandEngine::setCommands(const QList<ChatCommand> &newCommands, bool 
 
 std::optional<QString> ChatCommandEngine::handle(const ChatMessage &message, const QString &channel)
 {
-	if (!enabled || message.isSystem || !message.text.startsWith(QLatin1Char('!'))) {
+	if (!enabled || message.isSystem || message.isHistory || !message.text.startsWith(QLatin1Char('!'))) {
 		return std::nullopt;
 	}
 
@@ -30,12 +30,14 @@ std::optional<QString> ChatCommandEngine::handle(const ChatMessage &message, con
 		/* Les modos et le streamer ne sont pas soumis au cooldown. */
 		const QDateTime now = QDateTime::currentDateTimeUtc();
 		const bool bypassCooldown = message.role >= ChatRole::Moderator || message.isSelf;
-		const QDateTime last = lastUsed.value(trigger);
+		/* Délai compté par plateforme : un !discord sur Twitch ne bloque pas YouTube. */
+		const QString cooldownKey = platformKey(message.platform) + QLatin1Char(':') + trigger;
+		const QDateTime last = lastUsed.value(cooldownKey);
 		if (!bypassCooldown && last.isValid() && last.secsTo(now) < cmd.cooldownSeconds) {
 			return std::nullopt;
 		}
 
-		lastUsed.insert(trigger, now);
+		lastUsed.insert(cooldownKey, now);
 		const int count = usageCount.value(trigger) + 1;
 		usageCount.insert(trigger, count);
 		return expand(cmd, message, args, channel, count);
@@ -64,6 +66,7 @@ QString ChatCommandEngine::expand(const ChatCommand &cmd, const ChatMessage &mes
 	out.replace(QLatin1String("{user}"), message.displayName);
 	out.replace(QLatin1String("{args}"), cleanArgs);
 	out.replace(QLatin1String("{channel}"), channel);
+	out.replace(QLatin1String("{platform}"), platformName(message.platform));
 	out.replace(QLatin1String("{count}"), QString::number(count));
 	out.replace(QLatin1String("{uptime}"), uptimeText());
 	return out;

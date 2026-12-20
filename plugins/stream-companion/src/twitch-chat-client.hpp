@@ -1,45 +1,38 @@
 #pragma once
 
-#include "companion-types.hpp"
+#include "chat-platform.hpp"
 
 #include <QHash>
-#include <QObject>
 #include <QPointer>
 #include <QSslSocket>
 #include <QTimer>
 
-/* Client IRC Twitch minimaliste (irc.chat.twitch.tv, TLS port 6697).
- * - Avec login + jeton : lecture et envoi de messages.
- * - Sans jeton : connexion anonyme « justinfan », lecture seule.
- * Les subs, gift subs, raids et bits arrivent par IRC (USERNOTICE / tag bits).
- * Les follows ne passent PAS par IRC : il faudra EventSub (étape suivante). */
-class TwitchChatClient : public QObject {
+class WebSocketClient;
+
+/* Client de chat Twitch :
+ * - IRC (irc.chat.twitch.tv, TLS 6697) pour lire et écrire. Avec login + jeton :
+ *   lecture/écriture ; sans jeton : anonyme « justinfan », lecture seule.
+ *   Subs, gift subs, raids et bits arrivent par IRC (USERNOTICE / tag bits).
+ * - EventSub WebSocket pour les follows (compte connecté = propriétaire de la
+ *   chaîne, scope moderator:read:followers, Client-Id requis). */
+class TwitchChatClient : public ChatPlatformClient {
 	Q_OBJECT
 
 public:
-	enum class State {
-		Disconnected = 1,
-		Connecting = 2,
-		Connected = 3,
-	};
-	Q_ENUM(State)
-
 	explicit TwitchChatClient(QObject *parent = nullptr);
 	~TwitchChatClient() override;
 
-	void connectToChannel(const QString &channel, const QString &login, const QString &token);
-	void disconnectFromChannel();
+	Platform platform() const override { return Platform::Twitch; }
 
-	bool canSend() const;
-	bool sendMessage(const QString &text);
+	/* userId + clientId non vides : active EventSub (follows). */
+	void start(const QString &channel, const QString &login, const QString &token,
+		   const QString &userId = QString(), const QString &clientId = QString());
+	void stop() override;
 
-	State state() const { return currentState; }
+	bool canSend() const override;
+	bool sendMessage(const QString &text) override;
+
 	QString channel() const { return currentChannel; }
-
-signals:
-	void stateChanged(TwitchChatClient::State state, const QString &detail);
-	void messageReceived(const ChatMessage &message);
-	void alertReceived(const StreamAlert &alert);
 
 private slots:
 	void onConnected();
@@ -50,9 +43,12 @@ private slots:
 private:
 	void handleLine(const QString &line);
 	void sendRaw(const QString &line);
-	void setState(State state, const QString &detail = QString());
 	void scheduleReconnect();
 	void openSocket();
+
+	void startEventSub(const QUrl &url);
+	void onEventSubMessage(const QString &text);
+	void subscribeFollows(const QString &sessionId);
 
 	static QHash<QString, QString> parseTags(const QString &raw);
 	static ChatRole roleFromBadges(const QString &badges);
@@ -61,11 +57,16 @@ private:
 	QTimer pingTimer;
 	QTimer reconnectTimer;
 	QByteArray buffer;
-	State currentState = State::Disconnected;
 	QString currentChannel;
 	QString currentLogin;
 	QString currentToken;
+	QString currentUserId;
+	QString currentClientId;
 	bool anonymous = true;
 	bool wantConnected = false;
 	int reconnectAttempts = 0;
+
+	WebSocketClient *eventSub = nullptr;
+	QTimer eventSubWatchdog;
+	int eventSubKeepalive = 30;
 };

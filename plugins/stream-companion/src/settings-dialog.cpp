@@ -1,5 +1,6 @@
 #include "settings-dialog.hpp"
 #include "alert-renderer.hpp"
+#include "accounts.hpp"
 #include "stream-companion.hpp"
 
 #include <obs-module.h>
@@ -8,6 +9,8 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGroupBox>
+#include <QScrollArea>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -49,10 +52,10 @@ QLabel *makeHint(const QString &content, QWidget *parent)
 SettingsDialog::SettingsDialog(const CompanionConfig &config, QWidget *parent) : QDialog(parent), initial(config)
 {
 	setWindowTitle(text("Settings.Title"));
-	setMinimumSize(640, 460);
+	setMinimumSize(680, 560);
 
 	auto *tabs = new QTabWidget(this);
-	tabs->addTab(buildTwitchTab(), text("Settings.Tab.Twitch"));
+	tabs->addTab(buildAccountsTab(), text("Settings.Tab.Accounts"));
 	tabs->addTab(buildCommandsTab(), text("Settings.Tab.Commands"));
 	tabs->addTab(buildAlertsTab(), text("Settings.Tab.Alerts"));
 
@@ -65,27 +68,196 @@ SettingsDialog::SettingsDialog(const CompanionConfig &config, QWidget *parent) :
 	layout->addWidget(buttons);
 }
 
-QWidget *SettingsDialog::buildTwitchTab()
+QWidget *SettingsDialog::buildAccountsTab()
 {
-	auto *page = new QWidget(this);
-	auto *form = new QFormLayout(page);
+	auto *content = new QWidget(this);
+	auto *layout = new QVBoxLayout(content);
 
-	channelEdit = new QLineEdit(initial.twitchChannel, page);
-	channelEdit->setPlaceholderText(QStringLiteral("ma_chaine"));
-	loginEdit = new QLineEdit(initial.twitchLogin, page);
-	loginEdit->setPlaceholderText(text("Settings.Twitch.LoginPlaceholder"));
-	tokenEdit = new QLineEdit(initial.twitchToken, page);
-	tokenEdit->setEchoMode(QLineEdit::Password);
-	tokenEdit->setPlaceholderText(QStringLiteral("oauth:…"));
-	autoConnectCheck = new QCheckBox(text("Settings.Twitch.AutoConnect"), page);
+	layout->addWidget(makeHint(text("Settings.Accounts.Intro"), content));
+	for (Platform p : kAllPlatforms) {
+		layout->addWidget(buildPlatformBox(p, content));
+	}
+
+	autoConnectCheck = new QCheckBox(text("Settings.Twitch.AutoConnect"), content);
 	autoConnectCheck->setChecked(initial.autoConnect);
+	layout->addWidget(autoConnectCheck);
 
-	form->addRow(text("Settings.Twitch.Channel"), channelEdit);
-	form->addRow(text("Settings.Twitch.Login"), loginEdit);
-	form->addRow(text("Settings.Twitch.Token"), tokenEdit);
-	form->addRow(QString(), autoConnectCheck);
-	form->addRow(makeHint(text("Settings.Twitch.Hint"), page));
-	return page;
+	layout->addWidget(buildAppsBox(content));
+	layout->addStretch(1);
+
+	auto *scroll = new QScrollArea(this);
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidget(content);
+
+	if (AccountStore *store = AccountStore::instance()) {
+		connect(store, &AccountStore::accountChanged, this, &SettingsDialog::refreshAccount);
+		connect(store, &AccountStore::loginStatus, this, [this](Platform p, const QString &message) {
+			platformWidgets[p].status->setText(message);
+			platformWidgets[p].status->setVisible(true);
+		});
+		connect(store, &AccountStore::loginFailed, this, [this](Platform p, const QString &error) {
+			platformWidgets[p].status->setText(text("Accounts.Failed").arg(platformName(p), error));
+			platformWidgets[p].status->setVisible(true);
+			refreshAccount(p);
+		});
+	}
+	for (Platform p : kAllPlatforms) {
+		refreshAccount(p);
+	}
+	return scroll;
+}
+
+QWidget *SettingsDialog::buildPlatformBox(Platform platform, QWidget *parent)
+{
+	const PlatformSettings settings = initial.platform(platform);
+	PlatformWidgets w;
+
+	auto *box = new QGroupBox(platformName(platform), parent);
+	auto *form = new QFormLayout(box);
+
+	w.enabled = new QCheckBox(text("Settings.Accounts.Enable").arg(platformName(platform)), box);
+	w.enabled->setChecked(settings.enabled);
+	form->addRow(w.enabled);
+
+	w.account = new QLabel(box);
+	w.account->setTextFormat(Qt::PlainText);
+	w.loginButton = new QPushButton(box);
+	connect(w.loginButton, &QPushButton::clicked, this, [this, platform]() {
+		AccountStore *store = AccountStore::instance();
+		if (!store) {
+			return;
+		}
+		if (store->isConnected(platform)) {
+			store->logout(platform);
+		} else {
+			/* Les identifiants d'app ont pu être modifiés dans cette fenêtre. */
+			store->setCredentials(editedApps());
+			platformWidgets[platform].loginButton->setText(text("Settings.Accounts.Waiting"));
+			store->login(platform);
+		}
+	});
+	auto *accountRow = new QHBoxLayout();
+	accountRow->addWidget(w.account, 1);
+	accountRow->addWidget(w.loginButton);
+	form->addRow(text("Settings.Accounts.Account"), accountRow);
+
+	w.status = new QLabel(box);
+	w.status->setWordWrap(true);
+	w.status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	w.status->setVisible(false);
+	form->addRow(w.status);
+
+	w.channel = new QLineEdit(settings.channel, box);
+	switch (platform) {
+	case Platform::Twitch:
+		w.channel->setPlaceholderText(text("Settings.Accounts.ChannelOwn"));
+		form->addRow(text("Settings.Twitch.Channel"), w.channel);
+		break;
+	case Platform::YouTube:
+		w.channel->setPlaceholderText(text("Settings.Accounts.YouTubeVideo"));
+		form->addRow(text("Settings.Accounts.YouTubeVideoLabel"), w.channel);
+		break;
+	case Platform::Kick:
+		w.channel->setPlaceholderText(text("Settings.Accounts.ChannelOwn"));
+		form->addRow(text("Settings.Twitch.Channel"), w.channel);
+		w.chatroom = new QLineEdit(settings.kickChatroomId, box);
+		w.chatroom->setPlaceholderText(text("Settings.Accounts.KickChatroomAuto"));
+		form->addRow(text("Settings.Accounts.KickChatroom"), w.chatroom);
+		break;
+	}
+
+	if (platform == Platform::Twitch) {
+		/* Repli sans application Twitch enregistrée. */
+		auto *manualToggle = new QPushButton(text("Settings.Accounts.Manual"), box);
+		manualToggle->setCheckable(true);
+		manualToggle->setFlat(true);
+		auto *manual = new QWidget(box);
+		auto *manualForm = new QFormLayout(manual);
+		manualForm->setContentsMargins(0, 0, 0, 0);
+		manualLoginEdit = new QLineEdit(initial.twitchManualLogin, manual);
+		manualLoginEdit->setPlaceholderText(text("Settings.Twitch.LoginPlaceholder"));
+		manualTokenEdit = new QLineEdit(initial.twitchManualToken, manual);
+		manualTokenEdit->setEchoMode(QLineEdit::Password);
+		manualTokenEdit->setPlaceholderText(QStringLiteral("oauth:…"));
+		manualForm->addRow(text("Settings.Twitch.Login"), manualLoginEdit);
+		manualForm->addRow(text("Settings.Twitch.Token"), manualTokenEdit);
+		manualForm->addRow(makeHint(text("Settings.Twitch.Hint"), manual));
+		manual->setVisible(!initial.twitchManualToken.isEmpty());
+		manualToggle->setChecked(manual->isVisible());
+		connect(manualToggle, &QPushButton::toggled, manual, &QWidget::setVisible);
+		form->addRow(manualToggle);
+		form->addRow(manual);
+	}
+
+	platformWidgets.insert(platform, w);
+	return box;
+}
+
+QWidget *SettingsDialog::buildAppsBox(QWidget *parent)
+{
+	auto *wrapper = new QWidget(parent);
+	auto *layout = new QVBoxLayout(wrapper);
+	layout->setContentsMargins(0, 0, 0, 0);
+
+	auto *toggle = new QPushButton(text("Settings.Apps.Title"), wrapper);
+	toggle->setCheckable(true);
+	toggle->setFlat(true);
+	layout->addWidget(toggle, 0, Qt::AlignLeft);
+
+	auto *box = new QGroupBox(wrapper);
+	auto *form = new QFormLayout(box);
+	twitchClientIdEdit = new QLineEdit(initial.apps.twitchClientId, box);
+	youtubeClientIdEdit = new QLineEdit(initial.apps.youtubeClientId, box);
+	youtubeClientSecretEdit = new QLineEdit(initial.apps.youtubeClientSecret, box);
+	youtubeClientSecretEdit->setEchoMode(QLineEdit::Password);
+	kickClientIdEdit = new QLineEdit(initial.apps.kickClientId, box);
+	kickClientSecretEdit = new QLineEdit(initial.apps.kickClientSecret, box);
+	kickClientSecretEdit->setEchoMode(QLineEdit::Password);
+	form->addRow(makeHint(text("Settings.Apps.Hint").arg(AccountStore::redirectUri()), box));
+	form->addRow(QStringLiteral("Twitch Client ID"), twitchClientIdEdit);
+	form->addRow(QStringLiteral("YouTube Client ID"), youtubeClientIdEdit);
+	form->addRow(QStringLiteral("YouTube Client Secret"), youtubeClientSecretEdit);
+	form->addRow(QStringLiteral("Kick Client ID"), kickClientIdEdit);
+	form->addRow(QStringLiteral("Kick Client Secret"), kickClientSecretEdit);
+	layout->addWidget(box);
+
+	/* Replié par défaut, sauf s'il manque des identifiants. */
+	const bool missing = initial.apps.twitchClientId.isEmpty() || initial.apps.youtubeClientId.isEmpty() ||
+			     initial.apps.kickClientId.isEmpty();
+	box->setVisible(missing);
+	toggle->setChecked(missing);
+	connect(toggle, &QPushButton::toggled, box, &QWidget::setVisible);
+	return wrapper;
+}
+
+void SettingsDialog::refreshAccount(Platform platform)
+{
+	if (!platformWidgets.contains(platform)) {
+		return;
+	}
+	PlatformWidgets &w = platformWidgets[platform];
+	AccountStore *store = AccountStore::instance();
+	const Account account = store ? store->account(platform) : Account();
+	if (account.isValid()) {
+		w.account->setText(text("Settings.Accounts.ConnectedAs")
+					   .arg(account.displayName.isEmpty() ? account.login : account.displayName));
+		w.loginButton->setText(text("Settings.Accounts.Logout"));
+	} else {
+		w.account->setText(text("Settings.Accounts.NotConnected"));
+		w.loginButton->setText(text("Settings.Accounts.Login"));
+	}
+}
+
+AppCredentials SettingsDialog::editedApps() const
+{
+	AppCredentials apps;
+	apps.twitchClientId = twitchClientIdEdit->text().trimmed();
+	apps.youtubeClientId = youtubeClientIdEdit->text().trimmed();
+	apps.youtubeClientSecret = youtubeClientSecretEdit->text().trimmed();
+	apps.kickClientId = kickClientIdEdit->text().trimmed();
+	apps.kickClientSecret = kickClientSecretEdit->text().trimmed();
+	return apps;
 }
 
 QWidget *SettingsDialog::buildCommandsTab()
@@ -185,6 +357,7 @@ QWidget *SettingsDialog::buildAlertsTab()
 		{&giftsCheck, initial.alertGifts, AlertType::GiftSub},
 		{&raidsCheck, initial.alertRaids, AlertType::Raid},
 		{&bitsCheck, initial.alertBits, AlertType::Bits},
+		{&tipsCheck, initial.alertTips, AlertType::Tip},
 	};
 	for (const Row &row : rows) {
 		auto *line = new QHBoxLayout();
@@ -210,13 +383,26 @@ QWidget *SettingsDialog::buildAlertsTab()
 CompanionConfig SettingsDialog::editedConfig() const
 {
 	CompanionConfig config = initial;
-	config.twitchChannel = channelEdit->text().trimmed().toLower();
-	if (config.twitchChannel.startsWith(QLatin1Char('#'))) {
-		config.twitchChannel.remove(0, 1);
+	for (Platform p : kAllPlatforms) {
+		const PlatformWidgets &w = platformWidgets[p];
+		PlatformSettings settings;
+		settings.enabled = w.enabled->isChecked();
+		settings.channel = w.channel->text().trimmed();
+		if (p != Platform::YouTube) {
+			settings.channel = settings.channel.toLower();
+			if (settings.channel.startsWith(QLatin1Char('#'))) {
+				settings.channel.remove(0, 1);
+			}
+		}
+		if (w.chatroom) {
+			settings.kickChatroomId = w.chatroom->text().trimmed();
+		}
+		config.platforms.insert(p, settings);
 	}
-	config.twitchLogin = loginEdit->text().trimmed();
-	config.twitchToken = tokenEdit->text().trimmed();
+	config.twitchManualLogin = manualLoginEdit->text().trimmed();
+	config.twitchManualToken = manualTokenEdit->text().trimmed();
 	config.autoConnect = autoConnectCheck->isChecked();
+	config.apps = editedApps();
 
 	config.commandsEnabled = commandsEnabledCheck->isChecked();
 	config.commands.clear();
@@ -244,5 +430,6 @@ CompanionConfig SettingsDialog::editedConfig() const
 	config.alertGifts = giftsCheck->isChecked();
 	config.alertRaids = raidsCheck->isChecked();
 	config.alertBits = bitsCheck->isChecked();
+	config.alertTips = tipsCheck->isChecked();
 	return config;
 }

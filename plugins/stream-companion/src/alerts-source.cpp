@@ -31,6 +31,7 @@ struct AlertsSource {
 	bool showGift = true;
 	bool showRaid = true;
 	bool showBits = true;
+	bool showTip = true;
 	std::deque<QImage> queue;
 
 	/* Thread graphique uniquement. */
@@ -61,6 +62,8 @@ bool acceptsType(const AlertsSource *s, AlertType type)
 		return s->showRaid;
 	case AlertType::Bits:
 		return s->showBits;
+	case AlertType::Tip:
+		return s->showTip;
 	}
 	return false;
 }
@@ -134,6 +137,7 @@ void alerts_update(void *data, obs_data_t *settings)
 	s->showGift = obs_data_get_bool(settings, "show_gift");
 	s->showRaid = obs_data_get_bool(settings, "show_raid");
 	s->showBits = obs_data_get_bool(settings, "show_bits");
+	s->showTip = obs_data_get_bool(settings, "show_tip");
 
 	obs_data_t *font = obs_data_get_obj(settings, "font");
 	s->style.fontFamily = font ? QString::fromUtf8(obs_data_get_string(font, "face")) : QString();
@@ -187,6 +191,7 @@ void alerts_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "show_gift", true);
 	obs_data_set_default_bool(settings, "show_raid", true);
 	obs_data_set_default_bool(settings, "show_bits", true);
+	obs_data_set_default_bool(settings, "show_tip", true);
 }
 
 bool alerts_test_clicked(obs_properties_t *, obs_property_t *, void *data)
@@ -195,9 +200,9 @@ bool alerts_test_clicked(obs_properties_t *, obs_property_t *, void *data)
 		return false;
 	}
 	static int next = 0;
-	const AlertType types[] = {AlertType::Follow, AlertType::Subscription, AlertType::GiftSub, AlertType::Raid,
-				   AlertType::Bits};
-	enqueue(static_cast<AlertsSource *>(data), AlertRenderer::sampleAlert(types[next % 5]), true);
+	const AlertType types[] = {AlertType::Follow, AlertType::Subscription, AlertType::GiftSub,
+				   AlertType::Raid,   AlertType::Bits,         AlertType::Tip};
+	enqueue(static_cast<AlertsSource *>(data), AlertRenderer::sampleAlert(types[next % 6]), true);
 	++next;
 	return false;
 }
@@ -228,6 +233,7 @@ obs_properties_t *alerts_properties(void *data)
 	obs_properties_add_bool(types, "show_gift", obs_module_text("Alert.Title.Gift"));
 	obs_properties_add_bool(types, "show_raid", obs_module_text("Alert.Title.Raid"));
 	obs_properties_add_bool(types, "show_bits", obs_module_text("Alert.Title.Bits"));
+	obs_properties_add_bool(types, "show_tip", obs_module_text("Alert.Title.Tip"));
 	obs_properties_add_group(props, "types", obs_module_text("AlertsSource.Types"), OBS_GROUP_NORMAL, types);
 
 	return props;

@@ -4,6 +4,7 @@
 
 #include <obs-module.h>
 
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,39 +22,79 @@ QString text(const char *key)
 	return QString::fromUtf8(obs_module_text(key));
 }
 
-/* Couleurs de pseudo par défaut (Twitch n'en fournit pas toujours). */
+/* Couleurs de pseudo par défaut (toutes les plateformes n'en fournissent pas). */
 const QColor kNamePalette[] = {
 	QColor(0xa7, 0x8b, 0xfa), QColor(0x60, 0xa5, 0xfa), QColor(0x34, 0xd3, 0x99), QColor(0xfb, 0xbf, 0x24),
 	QColor(0xf4, 0x72, 0xb6), QColor(0x22, 0xd3, 0xee), QColor(0xfb, 0x92, 0x3c), QColor(0xa3, 0xe6, 0x35),
 };
 
+struct PlatformStyle {
+	const char *shortName;
+	const char *background;
+	const char *foreground;
+};
+
+PlatformStyle styleFor(Platform platform)
+{
+	switch (platform) {
+	case Platform::Twitch:
+		return {"TW", "#9146ff", "#ffffff"};
+	case Platform::YouTube:
+		return {"YT", "#ff0033", "#ffffff"};
+	case Platform::Kick:
+		return {"KICK", "#53fc18", "#0b0e0f"};
+	}
+	return {"?", "#6b7280", "#ffffff"};
+}
+
+QString pill(const QString &label, const char *background, const char *foreground)
+{
+	return QStringLiteral("<span style=\"background-color:%1; color:%2; font-size:small; font-weight:700;\">"
+			      "&nbsp;%3&nbsp;</span> ")
+		.arg(QLatin1String(background), QLatin1String(foreground), label.toHtmlEscaped());
+}
+
 QString rolePill(ChatRole role)
 {
-	const char *key = nullptr;
-	const char *color = nullptr;
 	switch (role) {
 	case ChatRole::Broadcaster:
-		key = "Chat.Badge.Broadcaster";
-		color = "#e11d48";
-		break;
+		return pill(text("Chat.Badge.Broadcaster"), "#e11d48", "#ffffff");
 	case ChatRole::Moderator:
-		key = "Chat.Badge.Moderator";
-		color = "#16a34a";
-		break;
+		return pill(text("Chat.Badge.Moderator"), "#16a34a", "#ffffff");
 	case ChatRole::Vip:
-		key = "Chat.Badge.Vip";
-		color = "#db2777";
-		break;
+		return pill(text("Chat.Badge.Vip"), "#db2777", "#ffffff");
 	case ChatRole::Subscriber:
-		key = "Chat.Badge.Subscriber";
-		color = "#7c3aed";
-		break;
+		return pill(text("Chat.Badge.Subscriber"), "#7c3aed", "#ffffff");
 	case ChatRole::Everyone:
-		return QString();
+		break;
 	}
-	return QStringLiteral("<span style=\"background-color:%1; color:white; font-size:small; font-weight:600;\">"
-			      "&nbsp;%2&nbsp;</span> ")
-		.arg(QLatin1String(color), text(key).toHtmlEscaped());
+	return QString();
+}
+
+QString stateColor(ChatPlatformClient::State state)
+{
+	switch (state) {
+	case ChatPlatformClient::State::Connected:
+		return QStringLiteral("#22c55e");
+	case ChatPlatformClient::State::Connecting:
+		return QStringLiteral("#f59e0b");
+	case ChatPlatformClient::State::Disconnected:
+		break;
+	}
+	return QStringLiteral("#6b7280");
+}
+
+QString stateText(ChatPlatformClient::State state)
+{
+	switch (state) {
+	case ChatPlatformClient::State::Connected:
+		return text("Chat.Status.Connected");
+	case ChatPlatformClient::State::Connecting:
+		return text("Chat.Status.Connecting");
+	case ChatPlatformClient::State::Disconnected:
+		break;
+	}
+	return text("Chat.Status.Disconnected");
 }
 
 } // namespace
@@ -61,19 +102,21 @@ QString rolePill(ChatRole role)
 ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(parent), companion(companion_)
 {
 	setObjectName(QStringLiteral("streamCompanionChatDock"));
-	setMinimumSize(220, 200);
+	setMinimumSize(240, 200);
 
-	/* En-tête : état + chaîne + actions. */
-	statusDot = new QLabel(this);
-	statusDot->setObjectName(QStringLiteral("streamCompanionStatusDot"));
-	statusDot->setFixedSize(10, 10);
-
-	channelLabel = new QLabel(this);
-	channelLabel->setObjectName(QStringLiteral("streamCompanionChannel"));
-	channelLabel->setTextFormat(Qt::PlainText);
-	QFont headerFont = channelLabel->font();
-	headerFont.setWeight(QFont::DemiBold);
-	channelLabel->setFont(headerFont);
+	/* En-tête : une pastille d'état par plateforme activée + actions. */
+	statusLayout = new QHBoxLayout();
+	statusLayout->setSpacing(6);
+	for (Platform p : kAllPlatforms) {
+		auto *chip = new QLabel(this);
+		chip->setObjectName(QStringLiteral("streamCompanionStatusChip"));
+		chip->setTextFormat(Qt::RichText);
+		statusChips.insert(p, chip);
+		statusLayout->addWidget(chip);
+	}
+	emptyLabel = new QLabel(text("Dock.NoPlatform"), this);
+	emptyLabel->setProperty("class", "text-muted");
+	statusLayout->addWidget(emptyLabel);
 
 	connectButton = new QToolButton(this);
 	connectButton->setAutoRaise(true);
@@ -85,8 +128,8 @@ ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(paren
 	alertsButton->setToolTip(text("Dock.TestAlerts"));
 	alertsButton->setPopupMode(QToolButton::InstantPopup);
 	auto *alertsMenu = new QMenu(alertsButton);
-	const AlertType types[] = {AlertType::Follow, AlertType::Subscription, AlertType::GiftSub, AlertType::Raid,
-				   AlertType::Bits};
+	const AlertType types[] = {AlertType::Follow, AlertType::Subscription, AlertType::GiftSub,
+				   AlertType::Raid,   AlertType::Bits,         AlertType::Tip};
 	for (AlertType type : types) {
 		alertsMenu->addAction(AlertRenderer::titleFor(type), this, [this, type]() {
 			if (companion) {
@@ -109,8 +152,8 @@ ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(paren
 	auto *header = new QHBoxLayout();
 	header->setContentsMargins(8, 6, 4, 6);
 	header->setSpacing(6);
-	header->addWidget(statusDot);
-	header->addWidget(channelLabel, 1);
+	header->addLayout(statusLayout);
+	header->addStretch(1);
 	header->addWidget(connectButton);
 	header->addWidget(alertsButton);
 	header->addWidget(settingsButton);
@@ -123,7 +166,12 @@ ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(paren
 	log->document()->setMaximumBlockCount(500);
 	log->document()->setDocumentMargin(8);
 
-	/* Saisie. */
+	/* Saisie : plateforme cible + message. */
+	targetCombo = new QComboBox(this);
+	targetCombo->setObjectName(QStringLiteral("streamCompanionTarget"));
+	targetCombo->setToolTip(text("Dock.Target"));
+	connect(targetCombo, &QComboBox::currentIndexChanged, this, &ChatDock::updateSendState);
+
 	input = new QLineEdit(this);
 	input->setObjectName(QStringLiteral("streamCompanionChatInput"));
 	input->setMaxLength(500);
@@ -132,7 +180,9 @@ ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(paren
 
 	auto *footer = new QHBoxLayout();
 	footer->setContentsMargins(6, 4, 6, 6);
-	footer->addWidget(input);
+	footer->setSpacing(4);
+	footer->addWidget(targetCombo);
+	footer->addWidget(input, 1);
 
 	auto *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
@@ -143,60 +193,84 @@ ChatDock::ChatDock(StreamCompanion *companion_, QWidget *parent) : QWidget(paren
 
 	if (companion) {
 		connect(companion, &StreamCompanion::messageForDock, this, &ChatDock::appendMessage);
-		connect(companion, &StreamCompanion::configChanged, this, &ChatDock::refreshHeader);
-		connect(companion->chatClient(), &TwitchChatClient::stateChanged, this, &ChatDock::onStateChanged);
+		connect(companion, &StreamCompanion::configChanged, this, &ChatDock::refresh);
+		connect(companion, &StreamCompanion::platformStateChanged, this, &ChatDock::onPlatformState);
+		connect(companion->accounts(), &AccountStore::accountChanged, this, &ChatDock::refresh);
 	}
-
-	onStateChanged(TwitchChatClient::State::Disconnected, QString());
+	refresh();
 }
 
-void ChatDock::refreshHeader()
-{
-	if (!companion) {
-		return;
-	}
-	const QString channel = companion->config().twitchChannel;
-	channelLabel->setText(channel.isEmpty() ? text("Dock.NoChannel") : QStringLiteral("#") + channel);
-	onStateChanged(companion->chatClient()->state(), QString());
-}
-
-void ChatDock::onStateChanged(TwitchChatClient::State state, const QString &detail)
+void ChatDock::refresh()
 {
 	if (!companion) {
 		return;
 	}
 
-	const QString channel = companion->config().twitchChannel;
-	channelLabel->setText(channel.isEmpty() ? text("Dock.NoChannel") : QStringLiteral("#") + channel);
-
-	QString color;
-	QString tooltip;
-	switch (state) {
-	case TwitchChatClient::State::Connected:
-		color = QStringLiteral("#22c55e");
-		tooltip = text("Chat.Status.Connected");
-		connectButton->setText(text("Dock.Disconnect"));
-		break;
-	case TwitchChatClient::State::Connecting:
-		color = QStringLiteral("#f59e0b");
-		tooltip = text("Chat.Status.Connecting");
-		connectButton->setText(text("Dock.Disconnect"));
-		break;
-	case TwitchChatClient::State::Disconnected:
-		color = QStringLiteral("#6b7280");
-		tooltip = text("Chat.Status.Disconnected");
-		connectButton->setText(text("Dock.Connect"));
-		break;
+	bool anyEnabled = false;
+	for (Platform p : kAllPlatforms) {
+		QLabel *chip = statusChips.value(p);
+		const bool enabled = companion->config().platform(p).enabled;
+		chip->setVisible(enabled);
+		anyEnabled |= enabled;
+		if (!enabled) {
+			continue;
+		}
+		ChatPlatformClient *c = companion->client(p);
+		chip->setText(QStringLiteral("<span style=\"color:%1;\">●</span> %2")
+				      .arg(stateColor(c->state()), platformName(p).toHtmlEscaped()));
+		QString tooltip = stateText(c->state());
+		if (!c->channelLabel().isEmpty()) {
+			tooltip = c->channelLabel() + QStringLiteral(" — ") + tooltip;
+		}
+		chip->setToolTip(tooltip);
 	}
-	statusDot->setStyleSheet(QStringLiteral("background-color:%1; border-radius:5px;").arg(color));
-	statusDot->setToolTip(detail.isEmpty() ? tooltip : tooltip + QStringLiteral(" — ") + detail);
+	emptyLabel->setVisible(!anyEnabled);
+	connectButton->setText(companion->anyActive() ? text("Dock.Disconnect") : text("Dock.Connect"));
 
-	const bool canSend = companion->chatClient()->canSend();
+	/* Cible d'envoi : « Toutes » + chaque plateforme activée. */
+	const QVariant previous = targetCombo->currentData();
+	targetCombo->blockSignals(true);
+	targetCombo->clear();
+	targetCombo->addItem(text("Dock.TargetAll"), 0);
+	for (Platform p : kAllPlatforms) {
+		if (companion->config().platform(p).enabled) {
+			targetCombo->addItem(platformName(p), int(p));
+		}
+	}
+	const int index = targetCombo->findData(previous);
+	targetCombo->setCurrentIndex(index >= 0 ? index : 0);
+	targetCombo->setVisible(targetCombo->count() > 2);
+	targetCombo->blockSignals(false);
+
+	updateSendState();
+}
+
+void ChatDock::updateSendState()
+{
+	if (!companion) {
+		return;
+	}
+	const int target = targetCombo->currentData().toInt();
+	bool canSend = false;
+	for (Platform p : kAllPlatforms) {
+		if (!companion->config().platform(p).enabled) {
+			continue;
+		}
+		if (target != 0 && target != int(p)) {
+			continue;
+		}
+		canSend |= companion->client(p)->canSend();
+	}
 	input->setEnabled(canSend);
 	input->setPlaceholderText(canSend ? text("Dock.Placeholder") : text("Dock.PlaceholderReadOnly"));
+}
 
+void ChatDock::onPlatformState(Platform platform, ChatPlatformClient::State, const QString &detail)
+{
+	refresh();
 	if (!detail.isEmpty()) {
 		ChatMessage note;
+		note.platform = platform;
 		note.isSystem = true;
 		note.text = detail;
 		appendMessage(note);
@@ -208,15 +282,16 @@ void ChatDock::onConnectToggled()
 	if (!companion) {
 		return;
 	}
-	if (companion->config().twitchChannel.isEmpty()) {
+	if (companion->enabledClients().isEmpty()) {
 		companion->openSettings(this);
 		return;
 	}
-	if (companion->chatClient()->state() == TwitchChatClient::State::Disconnected) {
-		companion->connectChat();
+	if (companion->anyActive()) {
+		companion->disconnectAll();
 	} else {
-		companion->disconnectChat();
+		companion->connectAll();
 	}
+	refresh();
 }
 
 void ChatDock::onSubmit()
@@ -225,7 +300,9 @@ void ChatDock::onSubmit()
 	if (message.isEmpty() || !companion) {
 		return;
 	}
-	companion->sendChatMessage(message);
+	const int target = targetCombo->currentData().toInt();
+	companion->sendChatMessage(message,
+				   target == 0 ? std::nullopt : std::optional<Platform>(static_cast<Platform>(target)));
 	input->clear();
 }
 
@@ -233,7 +310,8 @@ QColor ChatDock::nameColor(const ChatMessage &message) const
 {
 	QColor color = message.color;
 	if (!color.isValid()) {
-		const size_t idx = qHash(message.login) % (sizeof(kNamePalette) / sizeof(kNamePalette[0]));
+		const size_t idx =
+			qHash(message.login + message.displayName) % (sizeof(kNamePalette) / sizeof(kNamePalette[0]));
 		color = kNamePalette[idx];
 	}
 	/* Lisibilité sur fond sombre : on éclaircit les couleurs trop foncées. */
@@ -249,8 +327,13 @@ QString ChatDock::formatMessage(const ChatMessage &message) const
 	const QString timeHtml = QStringLiteral("<span style=\"color:#8a8f98;\">%1</span>&nbsp;&nbsp;").arg(time);
 	const QString body = message.text.toHtmlEscaped();
 
+	const PlatformStyle style = styleFor(message.platform);
+	const QString platformPill =
+		message.allPlatforms ? pill(text("Dock.TargetAll"), "#3f3f46", "#ffffff")
+				     : pill(QString::fromLatin1(style.shortName), style.background, style.foreground);
+
 	if (message.isSystem) {
-		return timeHtml +
+		return timeHtml + platformPill +
 		       QStringLiteral("<span style=\"color:#a1a1aa; font-style:italic;\">%1</span>").arg(body);
 	}
 
@@ -261,7 +344,8 @@ QString ChatDock::formatMessage(const ChatMessage &message) const
 					 ? QStringLiteral("<span style=\"color:%1; font-style:italic;\">%2</span>")
 						   .arg(nameColor(message).name(), body)
 					 : body;
-	return timeHtml + rolePill(message.role) + name + separator + bodyHtml;
+	const QString line = timeHtml + platformPill + rolePill(message.role) + name + separator + bodyHtml;
+	return message.isHistory ? QStringLiteral("<span style=\"opacity:0.6;\">%1</span>").arg(line) : line;
 }
 
 void ChatDock::appendMessage(const ChatMessage &message)
@@ -272,4 +356,5 @@ void ChatDock::appendMessage(const ChatMessage &message)
 	if (atBottom) {
 		bar->setValue(bar->maximum());
 	}
+	updateSendState();
 }

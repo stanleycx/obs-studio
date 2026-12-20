@@ -28,6 +28,8 @@ QString glyphFor(AlertType type)
 		return QStringLiteral("➜");
 	case AlertType::Bits:
 		return QStringLiteral("◆");
+	case AlertType::Tip:
+		return QStringLiteral("$");
 	}
 	return QStringLiteral("•");
 }
@@ -59,6 +61,8 @@ QString AlertRenderer::titleFor(AlertType type)
 		return text("Alert.Title.Raid");
 	case AlertType::Bits:
 		return text("Alert.Title.Bits");
+	case AlertType::Tip:
+		return text("Alert.Title.Tip");
 	}
 	return QString();
 }
@@ -81,6 +85,10 @@ StreamAlert AlertRenderer::sampleAlert(AlertType type)
 		break;
 	case AlertType::Bits:
 		alert.detail = QStringLiteral("500 bits");
+		alert.message = text("Alert.Sample.Message");
+		break;
+	case AlertType::Tip:
+		alert.detail = QStringLiteral("5,00 €");
 		alert.message = text("Alert.Sample.Message");
 		break;
 	case AlertType::Follow:
