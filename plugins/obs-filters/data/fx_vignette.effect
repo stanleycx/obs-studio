@@ -1,0 +1,55 @@
+// Vignette: darkens (or tints) the edges of the source.
+// Colors are linear and premultiplied.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float intensity;
+uniform float inner_radius;
+uniform float softness;
+uniform float roundness;
+uniform float aspect;
+uniform float4 vignette_color;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSVignette(VertData v_in) : TARGET
+{
+	float4 rgba = image.Sample(def_sampler, v_in.uv);
+
+	// -1..1 from the center; roundness = 1 gives a perfect circle, 0 an
+	// ellipse following the frame.
+	float2 coord = (v_in.uv - 0.5) * 2.0;
+	coord.x *= lerp(1.0, aspect, roundness);
+	float dist = length(coord);
+
+	float amount = smoothstep(inner_radius, inner_radius + softness, dist) * intensity;
+	rgba.rgb = lerp(rgba.rgb, vignette_color.rgb * rgba.a, amount);
+	return rgba;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSVignette(v_in);
+	}
+}

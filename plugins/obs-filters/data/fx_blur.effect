@@ -1,0 +1,59 @@
+// Separable gaussian blur, one direction per pass (see fx-common.c).
+
+#define FX_MAX_TAPS 32
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float2 texel_step;
+uniform int taps;
+uniform float sigma;
+
+sampler_state linear_clamp {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSBlur(VertData v_in) : TARGET
+{
+	float4 sum = image.SampleLevel(linear_clamp, v_in.uv, 0.0);
+	float total = 1.0;
+	float k = -0.5 / (sigma * sigma);
+
+	for (int i = 1; i <= FX_MAX_TAPS; i++) {
+		if (i > taps)
+			break;
+
+		float x = float(i);
+		float w = exp(x * x * k);
+		float2 offset = texel_step * x;
+		sum += image.SampleLevel(linear_clamp, v_in.uv + offset, 0.0) * w;
+		sum += image.SampleLevel(linear_clamp, v_in.uv - offset, 0.0) * w;
+		total += 2.0 * w;
+	}
+
+	return sum / total;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur(v_in);
+	}
+}
