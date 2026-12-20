@@ -83,6 +83,11 @@ add_core_module(mac-capture PLATFORMS MACOS)
 add_core_module(mac-syphon PLATFORMS MACOS)
 add_core_module(mac-videotoolbox PLATFORMS MACOS)
 add_core_module(mac-virtualcam PLATFORMS MACOS)
+add_core_module(
+    multistream
+    PLATFORMS WINDOWS MACOS LINUX
+    WITH_MESSAGE
+)
 add_core_module(nv-filters PLATFORMS WINDOWS)
 
 check_obs_browser()
